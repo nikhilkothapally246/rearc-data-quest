@@ -1,0 +1,2 @@
+requests==2.32.3
+databricks-sdk>=0.40.0
