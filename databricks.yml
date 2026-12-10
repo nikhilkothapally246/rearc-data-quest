@@ -1,0 +1,61 @@
+bundle:
+  name: rearc-data-quest
+
+variables:
+  catalog:
+    default: rearc
+  raw_volume_path:
+    default: /Volumes/rearc/bls_raw/raw
+  bronze_schema:
+    default: bronze
+  silver_schema:
+    default: silver
+  gold_schema:
+    default: gold
+
+resources:
+  pipelines:
+    bls_pipeline:
+      name: bls-productivity-${bundle.target}
+      serverless: true
+      catalog: ${var.catalog}
+      schema: ${var.bronze_schema}          # default schema; every dataset is fully qualified in code
+      libraries:
+        - file:
+            path: pipeline/bronze.py
+        - file:
+            path: pipeline/silver.py
+        - file:
+            path: pipeline/gold_alt_pyspark.py
+        - file:
+            path: pipeline/gold.sql
+      configuration:
+        raw_volume_path: ${var.raw_volume_path}
+        catalog: ${var.catalog}
+        bronze_schema: ${var.bronze_schema}
+        silver_schema: ${var.silver_schema}
+        gold_schema: ${var.gold_schema}
+
+  jobs:
+    refresh:
+      name: bls-refresh-${bundle.target}
+      tasks:
+        - task_key: run_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.bls_pipeline.id}
+            full_refresh: false
+
+targets:
+  dev:
+    mode: development            # prefixes resource names, pauses schedules
+    default: true
+    variables:
+      bronze_schema: dev_bronze
+      silver_schema: dev_silver
+      gold_schema: dev_gold
+
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    # variables use the defaults above: bronze / silver / gold

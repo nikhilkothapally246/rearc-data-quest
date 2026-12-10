@@ -1,0 +1,59 @@
+name: deploy
+
+on:
+  pull_request:
+    paths: ["pipeline/**", "databricks.yml", ".github/workflows/deploy.yml"]
+  push:
+    branches: [main]
+    paths: ["pipeline/**", "databricks.yml", ".github/workflows/deploy.yml"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Bundle target"
+        type: choice
+        options: [dev, prod]
+        default: dev
+      run_pipeline:
+        description: "Run the pipeline after deploying"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main      # TODO: pin to a release tag
+      - name: Compile check
+        run: python -m compileall -q pipeline ingest
+      - name: Validate bundle (dev)
+        run: databricks bundle validate -t dev
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+  deploy:
+    # push to main -> prod; manual run -> whichever target was chosen
+    if: github.event_name != 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'prod' }}
+    concurrency: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'prod' }}
+    env:
+      TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'prod' }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main      # TODO: pin to a release tag
+      - name: Validate
+        run: databricks bundle validate -t "$TARGET"
+      - name: Deploy
+        run: databricks bundle deploy -t "$TARGET"
+      - name: Run pipeline
+        if: github.event_name == 'workflow_dispatch' && inputs.run_pipeline
+        run: databricks bundle run refresh -t "$TARGET"
