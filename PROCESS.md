@@ -12,11 +12,16 @@ Silver is where I clean things up. I trim the padded values, cast year and value
 
 Gold has one table per question. Population stats for 2013 to 2018 give the mean and standard deviation (I show both sample and population std dev, with sample as the main number). Best year per series sums Q01 to Q04 per year and takes the top year, with ties going to the most recent year, and uses `series_title` as the readable label. The third table is series PRS30006032 for Q01 by year, left joined to population so years without a population number stay in with a null.
 
-I wrote all three in SQL and in PySpark. SQL is the primary one feeding Gold because these are all simple filter, aggregate and window queries and SQL is easiest for an analyst to read. The PySpark versions live in `gold_alt_pyspark.py` and write `*_pyspark` tables, so I can compare them with an EXCEPT query. [Result of the comparison: ...]
+I wrote all three in SQL and in PySpark. SQL is the primary one feeding Gold because these are all simple filter, aggregate and window queries and SQL is easiest for an analyst to read. The PySpark versions live in `gold_alt_pyspark.py` and write `*_pyspark` tables, so I can compare them with an EXCEPT query.
+I used genie to compare my results with bronze tables to gold tables.
 
 Bronze, Silver and Gold are in separate schemas (`rearc.bronze`, `rearc.silver`, `rearc.gold`), and the catalog and schema names are pipeline parameters so dev and prod don't need code changes.
 
-Deployment: [still to do. Plan is a Databricks Asset Bundle with dev and prod targets, plus a GitHub workflow that validates and then deploys. I'll describe the final setup here.]
+Deployment: the repo is a Databricks Asset Bundle (`databricks.yml`) with a dev and a prod target. It defines the pipeline and a job that refreshes it. Dev uses separate schemas (`dev_bronze`, `dev_silver`, `dev_gold`) so I can test without touching the real tables, and prod uses `bronze`, `silver` and `gold`. A GitHub Actions workflow (`deploy.yml`) validates the bundle on every pull request, and on a push to `main` it validates again and deploys to prod. The prod deploy goes through a GitHub environment with a required reviewer, so nothing reaches prod without an approval click. The workflow can also be started by hand for dev or prod, and can run the pipeline after deploying. A client team gets the workspace set up by forking the repo, adding the Databricks host and token as secrets, and running the workflow. Dev and prod share one raw Volume because Free Edition only gives me one workspace, which is fine since the raw files are the same source data either way. Free Edition also has no service principals, so the runs use my own identity. For a client I'd use a service principal that can only deploy this bundle and write to the one Volume.
+
+I also added a read-only access setup for analysts (`governance/grants.sql`). They get USE CATALOG, USE SCHEMA and SELECT on the gold schema only, and nothing on bronze, silver or the raw Volume. On top of Gold I built a Genie space (`genie/genie_space.md` has the instructions I gave it). The instructions say that Q05 is the annual average and is never summed with the quarters, and that an incomplete year shows `n_quarters` below 4. After pointing Genie at Gold, it reports 283 series, with 10 of them peaking in 2022, which matches the Gold table.
+
+One thing I noticed in the question 3 output: the population API has no value for 2020 or for 2025 and 2026, so those years show a null population. The left join keeps those years in instead of dropping them.
 
 ## Trade-offs and what I'd do next
 
@@ -47,7 +52,7 @@ The definitions (leaving out Q05, std dev type, tie-breaks) were decisions I mad
 
 ## Retrospective
 
-The hardest part was getting "quarter" right. The BLS data includes Q05, the annual average, and if you include it the best year changes for a lot of the % change series. I only caught it because the Genie space gave a different distribution than my Gold table. I compared the two by recomputing from Bronze both ways [paste counts here], and the cause was Q05. The BLS period lookup table says what Q05 means, and that's the kind of thing I should have read first.
+The hardest part was getting "quarter" right. The BLS data includes Q05, the annual average, and if you include it the best year changes for a lot of the % change series. I only caught it because the Genie space gave a different distribution than my Gold table. I compared the two by recomputing from Bronze both ways (on the Bronze version, about 28 series had 2022 as their best year and about 32 had 2021, while Gold has 10 and 11), and the cause was Q05. The BLS period lookup table says what Q05 means, and that's the kind of thing I should have read first.
 
 Second hardest was ingestion that is safe to re-run. The source only gives you a text listing, so deciding what "already ingested" means, and still recovering from a failure partway through, took the most thought.
 
